@@ -71,20 +71,56 @@ fig, ax = plt.subplots(figsize=(8, 4), dpi=150)
 
 length_ = len(absorption_frequencies)
 cross_sections = np.zeros(length_)
-for r in range(length_):
-    for i in range(length_):
-        cross_sections[r] += cross_section(i, wavenumber[r], 0)
+for r, target_wavenumber in enumerate(wavenumber):
+    detuning = target_wavenumber - wavenumber
+    cross_sections[r] = np.sum(
+        spectral_line_intensity
+        * pressure_broadening
+        / (np.pi * (pressure_broadening**2 + detuning**2))
+    )
 
 ax.plot(
         wavenumber*c*10**(-12),
-        cross_sections
-        
+        cross_sections,
+        label = 'HITRAN'
         )
+
+from scipy.optimize import curve_fit
+frequency_thz = wavenumber * c * 10**(-12)
+band_center_thz = 667.5 * 100 * c * 10**(-12)
+
+def model(v, gamma, r):
+    detuning = np.abs(v - band_center_thz)
+    return gamma * np.exp(-r * detuning)
+
+def log_model(v, log_gamma, r):
+    return np.log(model(v, np.exp(log_gamma), r))
+
+positive_cross_sections = cross_sections[cross_sections > 0]
+fit_mask = cross_sections > 0
+params, covariance = curve_fit(
+    log_model,
+    frequency_thz[fit_mask],
+    np.log(cross_sections[fit_mask]),
+    p0=[np.log(np.max(positive_cross_sections)), 1.0],
+    bounds=([-np.inf, 0.0], [np.inf, np.inf]),
+)
+gamma = np.exp(params[0])
+rate = params[1]
+print("Fitted parameters:", np.array([gamma, rate]))
+ax.plot(
+    frequency_thz,
+    model(frequency_thz, gamma, rate),
+    linestyle='--',
+    label='Approximation',
+)
+
 ax.set_xlabel("Frequency (THz)", fontsize=18, fontweight="bold")
 ax.set_ylabel("Cross-Section (m$^{-2}$)", fontsize=18, fontweight="bold")
 ax.tick_params(axis="both", which="major", labelsize=14, direction="in", length=6, width=1.2)
 ax.tick_params(axis="both", which="minor", direction="in", length=3, width=1)
 ax.minorticks_on()
+ax.legend()
 ax.set_yscale('log')
 #ax.grid(True, which="major", linestyle="--", alpha=0.5)
 fig.tight_layout()

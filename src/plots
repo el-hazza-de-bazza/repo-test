@@ -1,0 +1,85 @@
+from functions import planck_spectrum
+from parameters import c, sun_temperature
+import matplotlib.pyplot as plt
+import pandas as pd
+import numpy as np
+
+freq_range = np.linspace(10**8, 1.25*10**15, 1000)
+earth_temperature = 288
+
+plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
+fig, ax = plt.subplots(figsize=(8, 6), dpi=150)
+plt.subplots_adjust(bottom=0.25)
+
+ax.plot(
+        freq_range,
+        planck_spectrum(freq_range, sun_temperature),
+        color='red',   
+        linewidth=2,
+        label = 'Sun'
+        )
+ax.plot(
+        freq_range,
+        planck_spectrum(freq_range, earth_temperature)*8*10**3,
+        color='blue',   
+        linewidth=2,
+        label = 'Earth - Scaled by 8*10^3'
+        )
+
+
+ax.set_xlabel("Frequency (Hz)", fontsize=16, fontweight="bold")
+ax.set_ylabel("Spectral Radiance (W/m2/sr/Hz)", fontsize=16, fontweight="bold")
+
+# Styling ticks & grid
+ax.tick_params(axis="both", which="major", labelsize=14, direction="in", length=6, width=1.2)
+ax.tick_params(axis="both", which="minor", direction="in", length=3, width=1)
+ax.minorticks_on()
+ax.grid(True, which="major", linestyle="--", alpha=0.5)
+
+# Annotations & Title
+ax.legend(frameon=True, facecolor="white", edgecolor="none", fontsize=14, loc="best")
+
+#plt.tight_layout()
+plt.savefig("Planck Spectrum frequency normal.png", dpi=150)
+plt.show()
+
+
+
+
+freq_range = np.linspace(10**8, 10**16, 10000)
+
+fig, ax = plt.subplots(figsize=(8, 6), dpi=150)
+plt.subplots_adjust(bottom=0.25)
+
+ax.loglog(
+        freq_range,
+        planck_spectrum(freq_range, sun_temperature),
+        color='red',   
+        linewidth=2,
+        label = 'Sun'
+        )
+ax.loglog(
+        freq_range,
+        planck_spectrum(freq_range, earth_temperature),
+        color='blue',   
+        linewidth=2,
+        label = 'Earth'
+        )
+
+
+ax.set_xlabel("Frequency (Hz)", fontsize=16, fontweight="bold")
+ax.set_ylabel("Spectral Radiance (W/m2/sr/Hz)", fontsize=16, fontweight="bold")
+
+# Styling ticks & grid
+ax.tick_params(axis="both", which="major", labelsize=14, direction="in", length=6, width=1.2)
+ax.tick_params(axis="both", which="minor", direction="in", length=3, width=1)
+ax.minorticks_on()
+ax.grid(True, which="major", linestyle="--", alpha=0.5)
+
+# Annotations & Title
+ax.legend(frameon=True, facecolor="white", edgecolor="none", fontsize=14, loc="best")
+ax.set_ylim(10**(-40), 10**(-5))
+
+#plt.tight_layout()
+plt.savefig("Planck Spectrum frequency loglog.png", dpi=150)
+plt.show()
