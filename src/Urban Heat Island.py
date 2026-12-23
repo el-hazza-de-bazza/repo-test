@@ -78,8 +78,16 @@ incoming_intensity_wall = incoming_intensity_wall/(2*np.pi)
 print('roof', incoming_intensity_roof)
 print('road', incoming_intensity_road)
 print('wall', incoming_intensity_wall)
+
+
+
+
 #Anthropogenic Sources
 power_anthropogenic = city_area * anthropogenic_heat
+
+
+
+#Albedo
 
 
 
