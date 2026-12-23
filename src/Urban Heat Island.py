@@ -55,27 +55,29 @@ print(average_sun_exposure_factor)
 print(incoming_intensity_roof)"""
 
 # Road and walls:
-integral_steps = 1000
-solar_zenith_angle = np.linspace(0, np.pi/2, integral_steps) # half the actual sun above horizon time since we will do 12 hour period as the average is same as 24 hour
-integral_resolution = solar_zenith_angle[1] - solar_zenith_angle[0]
-print('near zero', solar_zenith_angle[500]-np.pi/4)
+integral_steps = 100
+solar_hour_angle = np.linspace(0, 2*np.pi, integral_steps)
+integral_resolution = solar_hour_angle[1] - solar_hour_angle[0]
 incoming_intensity_road = 0
 incoming_intensity_wall = 0
-for i in range(integral_steps):
-    if solar_zenith_angle[i] == 0:
-        theta_0 = np.arcsin(1)
-    else:
-        theta_0 = np.arcsin(min([width_height_ratio/np.tan(solar_zenith_angle[i]),1]))
-    incoming_intensity_road_per_angle = incoming_intensity_roof * (2*theta_0/(np.pi) - (2*building_height)/(road_width*np.pi)*np.tan(solar_zenith_angle[i])*(1-np.cos(theta_0)))
-    incoming_intensity_wall_per_angle = incoming_intensity_roof * (width_height_ratio*(0.5-theta_0/np.pi) + (np.tan(solar_zenith_angle[i])/np.pi)*(1-np.cos(theta_0)) )
-    incoming_intensity_road += incoming_intensity_road_per_angle * integral_resolution
-    incoming_intensity_wall += incoming_intensity_wall_per_angle * integral_resolution
-incoming_intensity_road = incoming_intensity_road/np.pi # this is finding the average over a 12 hour period (not 24 hours because of symmetry and stuff so we can just do half a period)
-incoming_intensity_wall = incoming_intensity_wall/np.pi
+for h in range(len(solar_hour_angle)):
+    sun_intensity_factor = np.sin(latitude)*np.sin(solar_declination) + np.cos(latitude)*np.cos(solar_declination)*np.cos(solar_hour_angle[h])
+    solar_zenith_angle = np.arccos(sun_intensity_factor)
+    if 0 <= solar_zenith_angle < np.pi/2:
+        if solar_zenith_angle == 0:
+            theta_0 = np.arcsin(1)
+        else:
+            theta_0 = np.arcsin(min([width_height_ratio/np.tan(solar_zenith_angle),1]))
+        incoming_intensity_road_per_angle = solar_intensity * sun_intensity_factor * (2*theta_0/(np.pi) - (2*building_height)/(road_width*np.pi)*np.tan(solar_zenith_angle)*(1-np.cos(theta_0)))
+        incoming_intensity_wall_per_angle = solar_intensity * sun_intensity_factor * (width_height_ratio*(0.5-theta_0/np.pi) + (np.tan(solar_zenith_angle)/np.pi)*(1-np.cos(theta_0)) )
+        incoming_intensity_road += incoming_intensity_road_per_angle * integral_resolution
+        incoming_intensity_wall += incoming_intensity_wall_per_angle * integral_resolution
+
+incoming_intensity_road = incoming_intensity_road/(2*np.pi) # this is finding the average over a 24 hour period 
+incoming_intensity_wall = incoming_intensity_wall/(2*np.pi)
 print('roof', incoming_intensity_roof)
 print('road', incoming_intensity_road)
 print('wall', incoming_intensity_wall)
-print('near zero',incoming_intensity_roof - incoming_intensity_road - 2*width_height_ratio*incoming_intensity_wall)
 #Anthropogenic Sources
 power_anthropogenic = city_area * anthropogenic_heat
 
