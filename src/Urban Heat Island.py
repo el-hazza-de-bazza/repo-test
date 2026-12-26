@@ -29,7 +29,11 @@ road_width = 10
 building_height = 10
 width_height_ratio = road_width/building_height
 
+emissivity_building = 1
+emissivity_road = 1
 
+building_width = 10
+green_space_proportion = 0.1
 
 
 #Incoming solar radiation:
@@ -75,9 +79,27 @@ for h in range(len(solar_hour_angle)):
 
 incoming_intensity_road = incoming_intensity_road/(2*np.pi) # this is finding the average over a 24 hour period 
 incoming_intensity_wall = incoming_intensity_wall/(2*np.pi)
-print('roof', incoming_intensity_roof)
-print('road', incoming_intensity_road)
-print('wall', incoming_intensity_wall)
+
+
+
+
+# Incoming power
+#No. of buildings:
+buildings_no = 0
+for i in range(round(city_radius/(building_width + road_width))):
+    buildings_no += 4*np.sqrt(city_radius**2 - (((building_width + road_width)*i)**2))/(building_width + road_width) # the 4* is because the equation only counts a quarter of the circle
+print(buildings_no)
+buildings_no = (1 - green_space_proportion) * buildings_no
+total_green_area = green_space_proportion * city_area
+total_roof_area = buildings_no * (building_width**2)
+total_road_area = city_area - total_roof_area - total_green_area
+total_wall_area = 4 * buildings_no * building_height * building_width # the 4* is for four walls
+
+roof_power_absorbed = albedo_urban * total_roof_area * incoming_intensity_roof
+road_power_absorbed = albedo_urban * total_road_area * incoming_intensity_road
+wall_power_absorbed = albedo_urban * total_wall_area * incoming_intensity_wall
+green_power_absorbed = albedo_green * total_green_area * incoming_intensity_roof
+
 
 
 
@@ -87,12 +109,122 @@ power_anthropogenic = city_area * anthropogenic_heat
 
 
 
-#Albedo
+#CO2
+HITRAN_data = pd.read_csv(
+    Path(__file__).with_name("CO2Min.csv"),
+    usecols=[0, 1, 2],
+    header=0,
+)
+df_HITRAN = pd.DataFrame(HITRAN_data)
+df_HITRAN_filtered = df_HITRAN[(df_HITRAN.iloc[:, 1] > 10**(-35))] # filtering out data that wont have much of an effect to make code faster
+wavenumber = np.array(df_HITRAN_filtered[df_HITRAN_filtered.columns[0]].values.tolist()) * 10**2 # converts to /m
+absorption_frequencies = wavenumber*(c) # converts wavenumber in /m to frequency in Hz
+spectral_line_intensity = np.array(df_HITRAN_filtered[df_HITRAN_filtered.columns[1]].values.tolist()) * (10**(-2)) #converting units from whatever cursed units HITRAN is using to SI units
+pressure_broadening = np.array(df_HITRAN_filtered[df_HITRAN_filtered.columns[2]].values.tolist()) * (10**(2)) #converting units from whatever cursed units HITRAN is using to SI units
+print(len(df_HITRAN.iloc[:,1])/len(wavenumber)) # this is how much is filtered out
+length_of_HITRAN_filtered = len(absorption_frequencies)
+# cross section stuff
+cross_section_co2 = np.zeros(length_of_HITRAN_filtered)
+for r in range(length_of_HITRAN_filtered):
+    for i in range(length_of_HITRAN_filtered):
+        cross_section_co2[r] += cross_section(i, wavenumber[r], spectral_line_intensity, wavenumber, pressure_broadening)
+print('co2 cross section calculated')
+
+#parameters for loop:
+tolerance = 10**10
+error = tolerance * 10
+trial_temps = np.array([200, 400], dtype = 'float')
+freq_step_size = 10**12
+min_freq = 10**11
+max_freq = 10**14
+
+total_earth_power_trial = np.array([0, 0])
+for k in range(len(trial_temps)):
+    earth_temp = trial_temps[k]
+    length_of_HITRAN_filtered = length_of_HITRAN_filtered
+    spectral_radiance_array = np.empty(length_of_HITRAN_filtered)
+    z_0 = (boltzmann * earth_temp) / (g * average_mass_air_molecule)
+    trop_temp = earth_temp + 0.00649 * z_0 * math.log((1 - 0.75), 10)
+    atm_temp = earth_temp # yep this is a poor model assuming isothermal
+    atm_number_density_CO2 = CO2_ppm * atm_pressure/(boltzmann*atm_temp)
+    for i in range(length_of_HITRAN_filtered):
+        optical_depth = atm_number_density_CO2 * cross_section_matrix[i] * z_0
+        exp_optical_depth = np.exp( -1 * optical_depth)
+        spectral_radiance_array[i] = (planck_spectrum(absorption_frequencies[i], earth_temp)*exp_optical_depth ) + ( planck_spectrum(absorption_frequencies[i], trop_temp) * (1 - exp_optical_depth))
+    spectral_irradiance_array = 4 * (np.pi**2) * ((average_earth_radius+max_altitude)**2) * spectral_radiance_array # power per frequency becuase we integrate over solid angle and mutliply by surface area of sphere
+    #Integrate over frequency:
+    earth_power_co2 = simpson(spectral_irradiance_array, absorption_frequencies)
+    
+    # integrate other parts of earth spectrum: replace this with actual data at some point?
+    frequencies_section_1 = np.arange(min_freq, absorption_frequencies[0], freq_step_size)
+    SI_1 = np.zeros(len(frequencies_section_1))
+    for i in range(len(frequencies_section_1)):
+        SI_1[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_1[i], earth_temp)
+    earth_power_1 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_1, frequencies_section_1)
+    frequencies_section_3 = np.arange(absorption_frequencies[-1], max_freq, freq_step_size)
+    SI_3 = np.zeros(len(frequencies_section_3))
+    for i in range(len(frequencies_section_3)):
+        SI_3[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_3[i], earth_temp)
+    earth_power_3 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_3, frequencies_section_3) 
+    
+    total_earth_power_trial[k] = earth_power_1 + earth_power_co2 + earth_power_3
+    print(f"{k+1} trial calculated")
+
+assert total_earth_power_trial[0] < sun_power
+assert total_earth_power_trial[1] > sun_power
+iteration = 0
+
+while abs(error) > tolerance:
+    # schwarschild time!!
+    # just doing single layer
+    earth_temp = (trial_temps[0] + trial_temps[1]) / 2
+    length_of_HITRAN_filtered = length_of_HITRAN_filtered
+    spectral_radiance_array = np.empty(length_of_HITRAN_filtered)
+    z_0 = (boltzmann * earth_temp) / (g * average_mass_air_molecule)
+    trop_temp = earth_temp + 0.00649 * z_0 * math.log((1 - 0.75), 10)
+    atm_temp = earth_temp # yep this is a poor model assuming isothermal
+    atm_number_density_CO2 = CO2_ppm * atm_pressure/(boltzmann*atm_temp)
+    for i in range(length_of_HITRAN_filtered):
+        optical_depth = atm_number_density_CO2 * cross_section_matrix[i] * z_0
+        exp_optical_depth = np.exp( -1 * optical_depth)
+        spectral_radiance_array[i] = (planck_spectrum(absorption_frequencies[i], earth_temp)*exp_optical_depth ) + ( planck_spectrum(absorption_frequencies[i], trop_temp) * (1 - exp_optical_depth))
+    spectral_irradiance_array = 4 * (np.pi**2) * ((average_earth_radius+max_altitude)**2) * spectral_radiance_array # power per frequency becuase we integrate over solid angle and mutliply by surface area of sphere
+    #Integrate over frequency:
+    earth_power_co2 = simpson(spectral_irradiance_array, absorption_frequencies)
+
+    # integrate other parts of earth spectrum: replace this with actual data at some point?
+    frequencies_section_1 = np.arange(min_freq, absorption_frequencies[0], freq_step_size)
+    SI_1 = np.zeros(len(frequencies_section_1))
+    for i in range(len(frequencies_section_1)):
+        SI_1[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_1[i], earth_temp)
+    earth_power_1 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_1, frequencies_section_1) 
+    frequencies_section_3 = np.arange(absorption_frequencies[-1], max_freq, freq_step_size)
+    SI_3 = np.zeros(len(frequencies_section_3))
+    for i in range(len(frequencies_section_3)):
+        SI_3[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_3[i], earth_temp)
+    earth_power_3 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_3, frequencies_section_3) 
+
+    total_earth_power = earth_power_1 + earth_power_co2 + earth_power_3
+    if total_earth_power < sun_power:
+        trial_temps[0] = earth_temp
+    if total_earth_power > sun_power:
+        trial_temps[1] = earth_temp
+    error = total_earth_power - sun_power
+    iteration += 1
+    print(f"{iteration} iteration calculated with temperature {earth_temp} K")
+
+print(total_earth_power)
+print(sun_power)
+print(earth_temp)
 
 
 
 
 
+
+
+#multiple greenhouse gases
+#two layer model
 
 
 
