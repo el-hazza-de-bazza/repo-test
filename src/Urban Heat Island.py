@@ -28,12 +28,28 @@ latitude = 45
 road_width = 10
 building_height = 10
 width_height_ratio = road_width/building_height
+height_width_ratio = building_height/road_width
+sky_view_factor_road = np.sqrt((height_width_ratio)**2 + 1) - (height_width_ratio)
+sky_view_factor_wall = (height_width_ratio + 1 - np.sqrt((height_width_ratio)**2 + 1))/(2*height_width_ratio)
 
-emissivity_building = 1
-emissivity_road = 1
+emissivity_building = 0.9
+emissivity_road = 0.9
 
 building_width = 10
 green_space_proportion = 0.1
+
+heat_input_factor = 1 # what proportion of heat flux is actually absorbed into materials
+
+average_mass_air_molecule = 4.81 * 10**(-26)
+
+boundary_height = 1500 #m
+atm_height = 32000 #m
+CO2_ppm = 430 * 10 ** (-6) # 430ppm is current
+CO2_ppm_city = 450 * 10 ** (-6)
+atm_pressure = standard_earth_pressure
+
+
+
 
 
 #Incoming solar radiation:
@@ -109,6 +125,13 @@ power_anthropogenic = city_area * anthropogenic_heat
 
 
 
+
+#Total input
+total_input_power = heat_input_factor*power_anthropogenic + roof_power_absorbed + road_power_absorbed + wall_power_absorbed + green_power_absorbed
+
+
+
+
 #CO2
 HITRAN_data = pd.read_csv(
     Path(__file__).with_name("CO2Min.csv"),
@@ -130,6 +153,10 @@ for r in range(length_of_HITRAN_filtered):
         cross_section_co2[r] += cross_section(i, wavenumber[r], spectral_line_intensity, wavenumber, pressure_broadening)
 print('co2 cross section calculated')
 
+
+
+
+#Output
 #parameters for loop:
 tolerance = 10**10
 error = tolerance * 10
@@ -138,57 +165,84 @@ freq_step_size = 10**12
 min_freq = 10**11
 max_freq = 10**14
 
-total_earth_power_trial = np.array([0, 0])
+total_output_power_trial = np.array([0, 0])
 for k in range(len(trial_temps)):
     earth_temp = trial_temps[k]
-    length_of_HITRAN_filtered = length_of_HITRAN_filtered
     spectral_radiance_array = np.empty(length_of_HITRAN_filtered)
-    z_0 = (boltzmann * earth_temp) / (g * average_mass_air_molecule)
-    trop_temp = earth_temp + 0.00649 * z_0 * math.log((1 - 0.75), 10)
+    z_1 = ((boltzmann * earth_temp) / (g * average_mass_air_molecule) ) * (boundary_height/atm_height)
+    boundary_temp = earth_temp + 0.00649 * z_1 * math.log((1 - 0.75), 10)
+    z_2 = ((boltzmann * earth_temp) / (g * average_mass_air_molecule) ) * ((atm_height - boundary_height)/atm_height)
+    trop_temp = boundary_temp + 0.00649 * z_2 * math.log((1 - 0.75), 10)
     atm_temp = earth_temp # yep this is a poor model assuming isothermal
+    city_number_density_CO2 = CO2_ppm_city * atm_pressure/(boltzmann*atm_temp)
     atm_number_density_CO2 = CO2_ppm * atm_pressure/(boltzmann*atm_temp)
     for i in range(length_of_HITRAN_filtered):
-        optical_depth = atm_number_density_CO2 * cross_section_matrix[i] * z_0
-        exp_optical_depth = np.exp( -1 * optical_depth)
-        spectral_radiance_array[i] = (planck_spectrum(absorption_frequencies[i], earth_temp)*exp_optical_depth ) + ( planck_spectrum(absorption_frequencies[i], trop_temp) * (1 - exp_optical_depth))
-    spectral_irradiance_array = 4 * (np.pi**2) * ((average_earth_radius+max_altitude)**2) * spectral_radiance_array # power per frequency becuase we integrate over solid angle and mutliply by surface area of sphere
+        optical_depth_city = city_number_density_CO2 * cross_section_co2[i] * z_1
+        optical_depth_atm = atm_number_density_CO2 * cross_section_co2[i] * z_2
+        exp_optical_depth_city = np.exp( -1 * optical_depth_city)
+        exp_optical_depth_atm = np.exp( -1 * optical_depth_atm)
+        planck_radiance = planck_spectrum(absorption_frequencies[i], earth_temp)
+        road_radiance = emissivity_road*planck_radiance - emissivity_road*emissivity_building*(1-sky_view_factor_road)*planck_radiance - emissivity_building*emissivity_road*(1-emissivity_building)*(1-sky_view_factor_road)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_road**2)*(1-emissivity_building)*(1-sky_view_factor_road)*sky_view_factor_wall*planck_radiance
+        wall_radiance = emissivity_building*planck_radiance - emissivity_building*sky_view_factor_wall*emissivity_road*planck_radiance - (emissivity_building**2)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_building**2)*(1-emissivity_building)*((1-2*sky_view_factor_wall)**2)*planck_radiance - (emissivity_building**2)*(1-emissivity_road)*sky_view_factor_wall*(1-sky_view_factor_road)*planck_radiance - emissivity_building*(1-emissivity_building)*sky_view_factor_wall*(1-2*sky_view_factor_wall)*emissivity_road*planck_radiance
+        surface_spectral_radiance = total_road_area*road_radiance + total_wall_area*wall_radiance + total_roof_area*planck_radiance + total_green_area*planck_radiance   # this actually isnt radiance, it is power per solid angle per frequency or something
+        boundary_spectral_radiance = (surface_spectral_radiance * exp_optical_depth_city) + ( planck_spectrum(absorption_frequencies[i], boundary_temp) * (1 - exp_optical_depth_city))
+        spectral_radiance_array[i] = (boundary_spectral_radiance * exp_optical_depth_atm) + ( planck_spectrum(absorption_frequencies[i], trop_temp) * (1 - exp_optical_depth_atm))
+    spectral_irradiance_array = np.pi * spectral_radiance_array # this is actually power per frequency now
+    #CHECK IF SOLID ANGLE CONVERSION ABOVE IS CORRECT
     #Integrate over frequency:
     earth_power_co2 = simpson(spectral_irradiance_array, absorption_frequencies)
-    
+
     # integrate other parts of earth spectrum: replace this with actual data at some point?
     frequencies_section_1 = np.arange(min_freq, absorption_frequencies[0], freq_step_size)
     SI_1 = np.zeros(len(frequencies_section_1))
     for i in range(len(frequencies_section_1)):
-        SI_1[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_1[i], earth_temp)
-    earth_power_1 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_1, frequencies_section_1)
+        planck_radiance = planck_spectrum(absorption_frequencies[i], earth_temp)
+        road_radiance = emissivity_road*planck_radiance - emissivity_road*emissivity_building*(1-sky_view_factor_road)*planck_radiance - emissivity_building*emissivity_road*(1-emissivity_building)*(1-sky_view_factor_road)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_road**2)*(1-emissivity_building)*(1-sky_view_factor_road)*sky_view_factor_wall*planck_radiance
+        wall_radiance = emissivity_building*planck_radiance - emissivity_building*sky_view_factor_wall*emissivity_road*planck_radiance - (emissivity_building**2)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_building**2)*(1-emissivity_building)*((1-2*sky_view_factor_wall)**2)*planck_radiance - (emissivity_building**2)*(1-emissivity_road)*sky_view_factor_wall*(1-sky_view_factor_road)*planck_radiance - emissivity_building*(1-emissivity_building)*sky_view_factor_wall*(1-2*sky_view_factor_wall)*emissivity_road*planck_radiance
+        surface_spectral_radiance = total_road_area*road_radiance + total_wall_area*wall_radiance + total_roof_area*planck_radiance + total_green_area*planck_radiance   # this actually isnt radiance, it is power per solid angle per frequency or something
+        SI_1[i] = np.pi*surface_spectral_radiance
+    earth_power_1 = simpson(SI_1, frequencies_section_1)
+
     frequencies_section_3 = np.arange(absorption_frequencies[-1], max_freq, freq_step_size)
     SI_3 = np.zeros(len(frequencies_section_3))
     for i in range(len(frequencies_section_3)):
-        SI_3[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_3[i], earth_temp)
-    earth_power_3 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_3, frequencies_section_3) 
+        planck_radiance = planck_spectrum(absorption_frequencies[i], earth_temp)
+        road_radiance = emissivity_road*planck_radiance - emissivity_road*emissivity_building*(1-sky_view_factor_road)*planck_radiance - emissivity_building*emissivity_road*(1-emissivity_building)*(1-sky_view_factor_road)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_road**2)*(1-emissivity_building)*(1-sky_view_factor_road)*sky_view_factor_wall*planck_radiance
+        wall_radiance = emissivity_building*planck_radiance - emissivity_building*sky_view_factor_wall*emissivity_road*planck_radiance - (emissivity_building**2)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_building**2)*(1-emissivity_building)*((1-2*sky_view_factor_wall)**2)*planck_radiance - (emissivity_building**2)*(1-emissivity_road)*sky_view_factor_wall*(1-sky_view_factor_road)*planck_radiance - emissivity_building*(1-emissivity_building)*sky_view_factor_wall*(1-2*sky_view_factor_wall)*emissivity_road*planck_radiance
+        surface_spectral_radiance = total_road_area*road_radiance + total_wall_area*wall_radiance + total_roof_area*planck_radiance + total_green_area*planck_radiance   # this actually isnt radiance, it is power per solid angle per frequency or something
+        SI_3[i] = np.pi*surface_spectral_radiance
+    earth_power_3 = simpson(SI_3, frequencies_section_3)
     
-    total_earth_power_trial[k] = earth_power_1 + earth_power_co2 + earth_power_3
+    total_output_power_trial[k] = earth_power_1 + earth_power_co2 + earth_power_3
     print(f"{k+1} trial calculated")
 
-assert total_earth_power_trial[0] < sun_power
-assert total_earth_power_trial[1] > sun_power
+assert total_output_power_trial[0] < total_input_power
+assert total_output_power_trial[1] > total_input_power
 iteration = 0
 
 while abs(error) > tolerance:
-    # schwarschild time!!
-    # just doing single layer
     earth_temp = (trial_temps[0] + trial_temps[1]) / 2
-    length_of_HITRAN_filtered = length_of_HITRAN_filtered
     spectral_radiance_array = np.empty(length_of_HITRAN_filtered)
-    z_0 = (boltzmann * earth_temp) / (g * average_mass_air_molecule)
-    trop_temp = earth_temp + 0.00649 * z_0 * math.log((1 - 0.75), 10)
+    z_1 = ((boltzmann * earth_temp) / (g * average_mass_air_molecule) ) * (boundary_height/atm_height)
+    boundary_temp = earth_temp + 0.00649 * z_1 * math.log((1 - 0.75), 10)
+    z_2 = ((boltzmann * earth_temp) / (g * average_mass_air_molecule) ) * ((atm_height - boundary_height)/atm_height)
+    trop_temp = boundary_temp + 0.00649 * z_2 * math.log((1 - 0.75), 10)
     atm_temp = earth_temp # yep this is a poor model assuming isothermal
+    city_number_density_CO2 = CO2_ppm_city * atm_pressure/(boltzmann*atm_temp)
     atm_number_density_CO2 = CO2_ppm * atm_pressure/(boltzmann*atm_temp)
     for i in range(length_of_HITRAN_filtered):
-        optical_depth = atm_number_density_CO2 * cross_section_matrix[i] * z_0
-        exp_optical_depth = np.exp( -1 * optical_depth)
-        spectral_radiance_array[i] = (planck_spectrum(absorption_frequencies[i], earth_temp)*exp_optical_depth ) + ( planck_spectrum(absorption_frequencies[i], trop_temp) * (1 - exp_optical_depth))
-    spectral_irradiance_array = 4 * (np.pi**2) * ((average_earth_radius+max_altitude)**2) * spectral_radiance_array # power per frequency becuase we integrate over solid angle and mutliply by surface area of sphere
+        optical_depth_city = city_number_density_CO2 * cross_section_co2[i] * z_1
+        optical_depth_atm = atm_number_density_CO2 * cross_section_co2[i] * z_2
+        exp_optical_depth_city = np.exp( -1 * optical_depth_city)
+        exp_optical_depth_atm = np.exp( -1 * optical_depth_atm)
+        planck_radiance = planck_spectrum(absorption_frequencies[i], earth_temp)
+        road_radiance = emissivity_road*planck_radiance - emissivity_road*emissivity_building*(1-sky_view_factor_road)*planck_radiance - emissivity_building*emissivity_road*(1-emissivity_building)*(1-sky_view_factor_road)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_road**2)*(1-emissivity_building)*(1-sky_view_factor_road)*sky_view_factor_wall*planck_radiance
+        wall_radiance = emissivity_building*planck_radiance - emissivity_building*sky_view_factor_wall*emissivity_road*planck_radiance - (emissivity_building**2)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_building**2)*(1-emissivity_building)*((1-2*sky_view_factor_wall)**2)*planck_radiance - (emissivity_building**2)*(1-emissivity_road)*sky_view_factor_wall*(1-sky_view_factor_road)*planck_radiance - emissivity_building*(1-emissivity_building)*sky_view_factor_wall*(1-2*sky_view_factor_wall)*emissivity_road*planck_radiance
+        surface_spectral_radiance = total_road_area*road_radiance + total_wall_area*wall_radiance + total_roof_area*planck_radiance + total_green_area*planck_radiance   # this actually isnt radiance, it is power per solid angle per frequency or something
+        boundary_spectral_radiance = (surface_spectral_radiance * exp_optical_depth_city) + ( planck_spectrum(absorption_frequencies[i], boundary_temp) * (1 - exp_optical_depth_city))
+        spectral_radiance_array[i] = (boundary_spectral_radiance * exp_optical_depth_atm) + ( planck_spectrum(absorption_frequencies[i], trop_temp) * (1 - exp_optical_depth_atm))
+    spectral_irradiance_array = np.pi * spectral_radiance_array # this is actually power per frequency now
+    #CHECK IF SOLID ANGLE CONVERSION ABOVE IS CORRECT
     #Integrate over frequency:
     earth_power_co2 = simpson(spectral_irradiance_array, absorption_frequencies)
 
@@ -196,37 +250,68 @@ while abs(error) > tolerance:
     frequencies_section_1 = np.arange(min_freq, absorption_frequencies[0], freq_step_size)
     SI_1 = np.zeros(len(frequencies_section_1))
     for i in range(len(frequencies_section_1)):
-        SI_1[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_1[i], earth_temp)
-    earth_power_1 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_1, frequencies_section_1) 
+        planck_radiance = planck_spectrum(absorption_frequencies[i], earth_temp)
+        road_radiance = emissivity_road*planck_radiance - emissivity_road*emissivity_building*(1-sky_view_factor_road)*planck_radiance - emissivity_building*emissivity_road*(1-emissivity_building)*(1-sky_view_factor_road)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_road**2)*(1-emissivity_building)*(1-sky_view_factor_road)*sky_view_factor_wall*planck_radiance
+        wall_radiance = emissivity_building*planck_radiance - emissivity_building*sky_view_factor_wall*emissivity_road*planck_radiance - (emissivity_building**2)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_building**2)*(1-emissivity_building)*((1-2*sky_view_factor_wall)**2)*planck_radiance - (emissivity_building**2)*(1-emissivity_road)*sky_view_factor_wall*(1-sky_view_factor_road)*planck_radiance - emissivity_building*(1-emissivity_building)*sky_view_factor_wall*(1-2*sky_view_factor_wall)*emissivity_road*planck_radiance
+        surface_spectral_radiance = total_road_area*road_radiance + total_wall_area*wall_radiance + total_roof_area*planck_radiance + total_green_area*planck_radiance   # this actually isnt radiance, it is power per solid angle per frequency or something
+        SI_1[i] = np.pi*surface_spectral_radiance
+    earth_power_1 = simpson(SI_1, frequencies_section_1)
+
     frequencies_section_3 = np.arange(absorption_frequencies[-1], max_freq, freq_step_size)
     SI_3 = np.zeros(len(frequencies_section_3))
     for i in range(len(frequencies_section_3)):
-        SI_3[i] = spectral_irradiance(average_earth_radius, max_altitude + average_earth_radius, frequencies_section_3[i], earth_temp)
-    earth_power_3 = simpson(4 * (np.pi) * ((average_earth_radius+max_altitude)**2) * SI_3, frequencies_section_3) 
-
-    total_earth_power = earth_power_1 + earth_power_co2 + earth_power_3
-    if total_earth_power < sun_power:
+        planck_radiance = planck_spectrum(absorption_frequencies[i], earth_temp)
+        road_radiance = emissivity_road*planck_radiance - emissivity_road*emissivity_building*(1-sky_view_factor_road)*planck_radiance - emissivity_building*emissivity_road*(1-emissivity_building)*(1-sky_view_factor_road)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_road**2)*(1-emissivity_building)*(1-sky_view_factor_road)*sky_view_factor_wall*planck_radiance
+        wall_radiance = emissivity_building*planck_radiance - emissivity_building*sky_view_factor_wall*emissivity_road*planck_radiance - (emissivity_building**2)*(1-2*sky_view_factor_wall)*planck_radiance - (emissivity_building**2)*(1-emissivity_building)*((1-2*sky_view_factor_wall)**2)*planck_radiance - (emissivity_building**2)*(1-emissivity_road)*sky_view_factor_wall*(1-sky_view_factor_road)*planck_radiance - emissivity_building*(1-emissivity_building)*sky_view_factor_wall*(1-2*sky_view_factor_wall)*emissivity_road*planck_radiance
+        surface_spectral_radiance = total_road_area*road_radiance + total_wall_area*wall_radiance + total_roof_area*planck_radiance + total_green_area*planck_radiance   # this actually isnt radiance, it is power per solid angle per frequency or something
+        SI_3[i] = np.pi*surface_spectral_radiance
+    earth_power_3 = simpson(SI_3, frequencies_section_3)
+    
+    total_output_power = earth_power_1 + earth_power_co2 + earth_power_3
+    if total_output_power < total_input_power:
         trial_temps[0] = earth_temp
-    if total_earth_power > sun_power:
+    if total_output_power > total_input_power:
         trial_temps[1] = earth_temp
-    error = total_earth_power - sun_power
+    error = total_output_power - total_input_power
     iteration += 1
     print(f"{iteration} iteration calculated with temperature {earth_temp} K")
 
-print(total_earth_power)
-print(sun_power)
-print(earth_temp)
-
-
-
-
+print('input', total_input_power)
+print('output', total_output_power)
+print('equilibrium temp', earth_temp)
 
 
 
 #multiple greenhouse gases
-#two layer model
-
-
 
 end_time = time.time()
 print(f"Execution time: {end_time - start_time} seconds")
+
+#plot this bad boy
+import matplotlib as mpl
+import matplotlib.font_manager
+from IPython.core.display import HTML
+mpl.rcParams['font.family'] = 'cmr10'
+fig, ax = plt.subplots(figsize=(8, 4), dpi=150)
+
+spectral_irradiance_array = spectral_irradiance_array
+power_per_freq_1 = SI_1
+power_per_freq_3 = SI_3
+power_per_freq = np.append(power_per_freq_1, spectral_irradiance_array)
+power_per_freq = np.append(power_per_freq, power_per_freq_3)
+freq_sections = np.append(frequencies_section_1, absorption_frequencies)
+freq_sections = np.append(freq_sections, frequencies_section_3)
+ax.plot(freq_sections*10**(-12), power_per_freq*10**(12), color = "#1F289C", label='430ppm')
+
+ax.set_xlabel("Frequency (THz)", fontsize=18, fontweight="bold")
+ax.set_ylabel("Power Density\n(10$^{-12}$ WHz$^{-1}$)", fontsize=18, fontweight="bold")
+ax.tick_params(axis="both", which="major", labelsize=14, direction="in", length=6, width=1.2)
+ax.tick_params(axis="both", which="minor", direction="in", length=3, width=1)
+ax.minorticks_on()
+#ax.grid(True, which="major", linestyle="--", alpha=0.5)
+ax.legend(fontsize=16, facecolor = "#1F289C", framealpha = 0)
+ax.set_xlim(-1.5, 61)
+fig.tight_layout()
+
+plt.savefig("UHI_tests.png", dpi=150)
+plt.show()
