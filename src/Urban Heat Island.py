@@ -139,7 +139,7 @@ HITRAN_data = pd.read_csv(
     header=0,
 )
 df_HITRAN = pd.DataFrame(HITRAN_data)
-df_HITRAN_filtered = df_HITRAN[(df_HITRAN.iloc[:, 1] > 10**(-35))] # filtering out data that wont have much of an effect to make code faster
+df_HITRAN_filtered = df_HITRAN[(df_HITRAN.iloc[:, 1] > 10**(-24))] # filtering out data that wont have much of an effect to make code faster
 wavenumber = np.array(df_HITRAN_filtered[df_HITRAN_filtered.columns[0]].values.tolist()) * 10**2 # converts to /m
 absorption_frequencies = wavenumber*(c) # converts wavenumber in /m to frequency in Hz
 spectral_line_intensity = np.array(df_HITRAN_filtered[df_HITRAN_filtered.columns[1]].values.tolist()) * (10**(-2)) #converting units from whatever cursed units HITRAN is using to SI units
@@ -160,7 +160,7 @@ print('co2 cross section calculated')
 #parameters for loop:
 tolerance = 10**10
 error = tolerance * 10
-trial_temps = np.array([200, 400], dtype = 'float')
+trial_temps = np.array([100, 400], dtype = 'float')
 freq_step_size = 10**12
 min_freq = 10**11
 max_freq = 10**14
@@ -282,7 +282,7 @@ print('equilibrium temp', earth_temp)
 
 
 
-#multiple greenhouse gases
+#multiple greenhouse gases???
 
 end_time = time.time()
 print(f"Execution time: {end_time - start_time} seconds")
