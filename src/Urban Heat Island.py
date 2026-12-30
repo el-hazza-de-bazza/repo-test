@@ -19,8 +19,8 @@ city_area = np.pi*city_radius**2
 
 anthropogenic_heat = 15 # W/m^2
 
-albedo_urban = 0.4
-albedo_green = 0.2
+albedo_urban = 0.15
+albedo_green = 0.15
 
 solar_declination = 0
 latitude = 45
@@ -80,7 +80,7 @@ solar_hour_angle = np.linspace(0, 2*np.pi, integral_steps)
 integral_resolution = solar_hour_angle[1] - solar_hour_angle[0]
 latitude_rad = np.deg2rad(latitude)
 declination_rad = np.deg2rad(solar_declination)
-incoming_intensity_road = 0
+"""incoming_intensity_road = 0
 incoming_intensity_wall = 0
 for h in range(len(solar_hour_angle)):
     sun_intensity_factor = np.sin(latitude_rad)*np.sin(declination_rad) + np.cos(latitude_rad)*np.cos(declination_rad)*np.cos(solar_hour_angle[h])
@@ -95,9 +95,20 @@ for h in range(len(solar_hour_angle)):
         incoming_intensity_road += incoming_intensity_road_per_angle * integral_resolution
         incoming_intensity_wall += incoming_intensity_wall_per_angle * integral_resolution
 
-incoming_intensity_road = incoming_intensity_road/(2*np.pi) # this is finding the average over a 24 hour period 
-incoming_intensity_wall = incoming_intensity_wall/(2*np.pi)
+incoming_intensity_road = incoming_intensity_road/(2*np.pi)
+incoming_intensity_wall = incoming_intensity_wall/(2*np.pi)"""
 
+sun_intensity_factor = np.sin(latitude_rad)*np.sin(declination_rad) + np.cos(latitude_rad)*np.cos(declination_rad)*np.cos(0)
+solar_zenith_angle = np.arccos(sun_intensity_factor)
+if solar_zenith_angle == 0:
+    theta_0 = np.arcsin(1)
+else:
+    theta_0 = np.arcsin(min([width_height_ratio/np.tan(solar_zenith_angle),1]))
+incoming_intensity_roof = solar_intensity * sun_intensity_factor
+incoming_intensity_road = solar_intensity * sun_intensity_factor * (2*theta_0/(np.pi) - (2*building_height)/(road_width*np.pi)*np.tan(solar_zenith_angle)*(1-np.cos(theta_0)))
+incoming_intensity_wall = solar_intensity * sun_intensity_factor * (width_height_ratio*(0.5-theta_0/np.pi) + (np.tan(solar_zenith_angle)/np.pi)*(1-np.cos(theta_0)) )
+
+assert math.isclose(0, incoming_intensity_roof - incoming_intensity_road - 2*height_width_ratio*incoming_intensity_wall)
 
 
 
@@ -113,10 +124,16 @@ total_roof_area = buildings_no * (building_width**2)
 total_road_area = city_area - total_roof_area - total_green_area
 total_wall_area = 4 * buildings_no * building_height * building_width # the 4* is for four walls
 
-roof_power_absorbed = (1 - albedo_urban) * total_roof_area * incoming_intensity_roof
-road_power_absorbed = (1 - albedo_urban) * total_road_area * incoming_intensity_road
-wall_power_absorbed = (1 - albedo_urban) * total_wall_area * incoming_intensity_wall
-green_power_absorbed = (1 - albedo_green) * total_green_area * incoming_intensity_roof
+#Reflections:
+M_road = (albedo_urban*incoming_intensity_road + (1-sky_view_factor_road)*albedo_urban*(albedo_urban*incoming_intensity_wall + sky_view_factor_wall*albedo_urban*albedo_urban*incoming_intensity_road)) / (1 - (1-2*sky_view_factor_wall)*albedo_urban + (1-sky_view_factor_road)*sky_view_factor_wall*albedo_urban*albedo_urban )
+M_wall = (albedo_urban*incoming_intensity_wall + sky_view_factor_wall * albedo_urban * albedo_urban * incoming_intensity_road) / (1 - (1-2*sky_view_factor_wall)*albedo_urban + (1-sky_view_factor_road)*sky_view_factor_wall*albedo_urban*albedo_urban )
+reflected_intensity_road = (1-albedo_urban)*incoming_intensity_road + (1-albedo_urban)*(1-sky_view_factor_road)*M_wall
+reflected_intensity_wall = (1-albedo_urban)*incoming_intensity_wall + (1-albedo_urban)*(1-2*sky_view_factor_wall)*M_wall + (1-albedo_urban)*sky_view_factor_wall*M_road
+
+roof_power_absorbed = total_roof_area * incoming_intensity_roof
+road_power_absorbed = total_road_area * reflected_intensity_road
+wall_power_absorbed = total_wall_area * reflected_intensity_wall
+green_power_absorbed = total_green_area * incoming_intensity_roof
 
 
 
