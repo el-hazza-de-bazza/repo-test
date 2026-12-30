@@ -19,8 +19,8 @@ city_area = np.pi*city_radius**2
 
 anthropogenic_heat = 15 # W/m^2
 
-albedo_urban = 0.15
-albedo_green = 0.15
+albedo_urban = 0.1
+albedo_green = 0.2
 
 solar_declination = 0
 latitude = 45
